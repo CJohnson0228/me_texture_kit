@@ -32,7 +32,9 @@ def import_glb(export_dir, collection_name):
     if coll.name not in bpy.context.scene.collection.children:
         bpy.context.scene.collection.children.link(coll)
     # LE characters face +X; turn them to face the front view (-Y) under one root empty.
+    others = [o for o in bpy.data.objects if o.name.endswith(" (root)") and o.type == "EMPTY"]
     root = bpy.data.objects.new(f"{collection_name} (root)", None)
+    root.location.x = 1.0 * len(others)        # side by side instead of stacked
     root.empty_display_type = "PLAIN_AXES"
     root.empty_display_size = 0.2
     coll.objects.link(root)
@@ -53,6 +55,123 @@ def import_glb(export_dir, collection_name):
             ob.parent = root
     root.rotation_euler = (0.0, 0.0, -1.5707963)
     return keep
+
+
+# ------------------------------------------------------------------ organisation
+PARTS = (("Outfit", None), ("Head", r"_HED_"), ("Hair", r"_HIR_"), ("Headgear", r"_HGR_"))
+
+
+def part_of(mesh_ifp):
+    for part, pat in PARTS[1:]:
+        if re.search(pat, mesh_ifp, re.I):
+            return part
+    return "Outfit"
+
+
+def _variant_rank(mesh_ifp):
+    """DLC packages also carry the base outfit's meshes; the outfit's own mesh is the ALT / later-letter one
+    (Miranda LGTa->LGTc, Garrus HVYb->HVYc, Tali LGTa->LGT_ALT, Grunt HED->HED_ALT)."""
+    name = mesh_ifp.split(".")[-1]
+    m = re.search(r"(?:LGT|MED|HVY)([a-z])_", name)
+    return (1 if re.search(r"ALT|TEMP", mesh_ifp, re.I) else 0, m.group(1) if m else "")
+
+
+def _child_collection(parent, name):
+    c = bpy.data.collections.get(name)
+    if c is None:
+        c = bpy.data.collections.new(name)
+    if c.name not in parent.children:
+        parent.children.link(c)
+    return c
+
+
+def _layer_collection(coll, view_layer=None):
+    def walk(lc):
+        if lc.collection == coll:
+            return lc
+        for ch in lc.children:
+            r = walk(ch)
+            if r:
+                return r
+    return walk((view_layer or bpy.context.view_layer).layer_collection)
+
+
+def organise(objs, data, coll):
+    """Sort an import into '<pkg> · Outfit/Head/Hair/Headgear', park replaced base-outfit meshes in a hidden
+    '<pkg> · Base outfit (unused)' and the armatures in a hidden '<pkg> · Rigs' collection."""
+    pkg = coll.name
+    gltf_to_mesh = {s["gltfName"]: m for m in data["meshes"] for s in m["slots"] if s.get("gltfName")}
+    mesh_obs = {}
+    for ob in objs:
+        if ob.type != "MESH":
+            continue
+        for mat in ob.data.materials:
+            m = gltf_to_mesh.get(re.sub(r"\.\d{3}$", "", mat.name)) if mat else None
+            if m:
+                mesh_obs[ob] = m
+                break
+    by_part = {}
+    for ob, m in mesh_obs.items():
+        by_part.setdefault(part_of(m["mesh"]), []).append((ob, m))
+    unused = set()
+    for items in by_part.values():
+        ranks = {ob: _variant_rank(m["mesh"]) for ob, m in items}
+        if len(set(ranks.values())) > 1:
+            best = max(ranks.values())
+            unused |= {ob for ob, r in ranks.items() if r != best}
+    # an outfit mesh with its own headgear material (Miranda LGTc) replaces the separate headgear mesh
+    if any(re.search(r"_HGR_", s.get("gltfName", ""), re.I) for ob, m in by_part.get("Outfit", ())
+           if ob not in unused for s in m["slots"]):
+        unused |= {ob for ob, _ in by_part.get("Headgear", ())}
+
+    def move(ob, target):
+        for c in list(ob.users_collection):
+            c.objects.unlink(ob)
+        target.objects.link(ob)
+
+    hidden = []
+    for part, _ in PARTS:
+        obs = [ob for ob, m in mesh_obs.items() if part_of(m["mesh"]) == part and ob not in unused]
+        if obs:
+            c = _child_collection(coll, f"{pkg} · {part}")
+            for ob in obs:
+                move(ob, c)
+    if unused:
+        c = _child_collection(coll, f"{pkg} · Base outfit (unused)")
+        for ob in unused:
+            move(ob, c)
+        hidden.append(c)
+    rigs = [ob for ob in objs if ob.type == "ARMATURE"]
+    if rigs:
+        c = _child_collection(coll, f"{pkg} · Rigs")
+        for ob in rigs:
+            move(ob, c)
+        hidden.append(c)
+    for c in hidden:
+        lc = _layer_collection(c)
+        if lc:
+            lc.hide_viewport = True     # eye icon: hidden but still evaluated, so meshes keep their pose
+        c.hide_render = True
+    junk = bpy.data.collections.get("glTF_not_exported")
+    if junk and not junk.all_objects:
+        bpy.data.collections.remove(junk)
+    return sorted(ob.name for ob in unused)
+
+
+def set_rigs_visible(visible):
+    for c in bpy.data.collections:
+        if c.name.endswith(" · Rigs"):
+            lc = _layer_collection(c)
+            if lc:
+                lc.hide_viewport = not visible
+
+
+def use_game_colour_management(scene):
+    """The game writes plain sRGB; Blender's default AgX tone mapping washes the preview out."""
+    scene.view_settings.view_transform = "Standard"
+    scene.view_settings.look = "None"
+    scene.view_settings.exposure = 0.0
+    scene.view_settings.gamma = 1.0
 
 
 # ------------------------------------------------------------------ originals
@@ -219,6 +338,8 @@ def build_character(context, game, package, export_dir, work_dir):
             if s.get("gltfName"):
                 slots_by_name[s["gltfName"]] = s
     objs = import_glb(export_dir, Path(package).stem)
+    unused = organise(objs, data, bpy.data.collections[Path(package).stem])
+    use_game_colour_management(scene)
     done = set()
     report = []
     for ob in objs:

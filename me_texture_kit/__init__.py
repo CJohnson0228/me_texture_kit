@@ -78,6 +78,9 @@ class METK_Settings(bpy.types.PropertyGroup):
     bake_size: EnumProperty(name="Bake Size", items=[("1024", "1024", ""), ("2048", "2048", ""), ("4096", "4096", "")],
                             default="2048")
     showing_original: BoolProperty(default=False)
+    show_rigs: BoolProperty(name="Show Rigs", default=False,
+                            description="Show the armatures (bones). Hidden by default: texturing doesn't need them",
+                            update=lambda self, ctx: build.set_rigs_visible(self.show_rigs))
     mod_name: StringProperty(name="Mod Name", default="")
     author: StringProperty(name="Author", default="")
 
@@ -255,6 +258,7 @@ class METK_PT_main(bpy.types.Panel):
         box.prop(s, "character")
         box.prop(s, "outfit")
         box.operator(METK_OT_import.bl_idname, icon="OUTLINER_OB_ARMATURE")
+        box.prop(s, "show_rigs", icon="ARMATURE_DATA")
 
         box = col.box()
         box.label(text="2. Game lighting", icon="LIGHT_SUN")
