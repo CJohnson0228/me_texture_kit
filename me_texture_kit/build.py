@@ -1,0 +1,241 @@
+"""Import a character from the game and build Ucupaint paint stacks + Game Preview materials."""
+import json
+import re
+from pathlib import Path
+
+import bpy
+import numpy as np
+
+from . import imaging, layouts, lighting
+
+
+def _ucu():
+    try:
+        from bl_ext.user_default.ucupaint import Root, channel_common, layer_common, input_outputs
+        from bl_ext.user_default.ucupaint.node_connections import reconnect_yp_nodes
+        from bl_ext.user_default.ucupaint.node_arrangements import rearrange_yp_nodes
+    except ImportError as e:
+        raise RuntimeError("Ucupaint is not installed/enabled (Edit > Preferences > Get Extensions)") from e
+    return Root, channel_common, layer_common, input_outputs, reconnect_yp_nodes, rearrange_yp_nodes
+
+
+def safe(s):
+    return re.sub(r"[^A-Za-z0-9_.-]+", "_", s)
+
+
+# ------------------------------------------------------------------ import
+def import_glb(export_dir, collection_name):
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=str(Path(export_dir) / "character.glb"))
+    new = [o for o in bpy.data.objects if o not in before]
+    coll = bpy.data.collections.get(collection_name) or bpy.data.collections.new(collection_name)
+    if coll.name not in bpy.context.scene.collection.children:
+        bpy.context.scene.collection.children.link(coll)
+    # LE characters face +X; turn them to face the front view (-Y) under one root empty.
+    root = bpy.data.objects.new(f"{collection_name} (root)", None)
+    root.empty_display_type = "PLAIN_AXES"
+    root.empty_display_size = 0.2
+    coll.objects.link(root)
+    keep = [root]
+    for ob in new:
+        drop = (ob.type == "MESH" and (re.search(r"_LOD\d+$", ob.name) or not ob.data.materials
+                                      or ob.name.lower().startswith("icosphere"))) or \
+               (ob.type == "EMPTY" and ob.name.startswith("Socket"))
+        if drop:
+            bpy.data.objects.remove(ob, do_unlink=True)
+            continue
+        for c in list(ob.users_collection):
+            c.objects.unlink(ob)
+        coll.objects.link(ob)
+        keep.append(ob)
+    for ob in keep[1:]:
+        if ob.parent is None:
+            ob.parent = root
+    root.rotation_euler = (0.0, 0.0, -1.5707963)
+    return keep
+
+
+# ------------------------------------------------------------------ originals
+def prepare_originals(export_dir, work_dir, tex, game):
+    """Per paint group → original image (colour as-is; single channels as grey; normals as forms/detail)."""
+    src = imaging.load(Path(export_dir) / tex["file"], "sRGB" if tex.get("srgb", True) else "Non-Color")
+    out = {}
+    px = None
+    for g in tex["groups"]:
+        if g["kind"] == "RGB":
+            src.colorspace_settings.name = "sRGB" if g["role"] in ("diffuse", "diffuse(ambient)", "diffuse-gray(tinted)") else "Non-Color"
+            out[g["channel"]] = {"image": src}
+            continue
+        if px is None:
+            px = imaging.pixels(src)
+        stem = safe(layouts.short(tex["ifp"]))
+        if g["kind"] == "VALUE":
+            ci = "rgba".index(g["src"])
+            p = Path(work_dir) / "originals" / f"{stem}_{g['src'].upper()}.png"
+            out[g["channel"]] = {"image": imaging.save_array(imaging.gray(px[..., ci]), p, p.stem)}
+        elif g["kind"] == "NORMAL":
+            n = imaging.game_to_tangent(px, g["src"])
+            forms, detail = imaging.split_forms_detail(n)
+            pf = Path(work_dir) / "originals" / f"{stem}_forms.png"
+            pd = Path(work_dir) / "originals" / f"{stem}_detail.png"
+            pn = Path(work_dir) / "originals" / f"{stem}_full.png"
+            out[g["channel"]] = {
+                "forms": imaging.save_array(imaging.tangent_to_image(forms), pf, pf.stem),
+                "detail": imaging.save_array(imaging.tangent_to_image(detail), pd, pd.stem),
+                "full": imaging.save_array(imaging.tangent_to_image(n), pn, pn.stem),
+            }
+    return out
+
+
+# ------------------------------------------------------------------ material
+PREVIEW_INPUT = {"diffuse": "Colour", "diffuse(ambient)": "Colour", "diffuse-gray(tinted)": "Colour",
+                 "wrap/scatter": "Wrap", "spec": "Highlight", "gloss": "Gloss", "reflection": "Reflection",
+                 "emissive": "Glow", "opacity": "Opacity"}
+
+
+def build_material(obj, mat, slot, game, export_dir, work_dir, scene):
+    Root, channel_common, layer_common, input_outputs, reconnect_yp_nodes, rearrange_yp_nodes = _ucu()
+    plan = layouts.plan_slot(game, slot)
+    consts = layouts.preview_constants(plan)
+    tree = mat.node_tree
+    tree.nodes.clear()
+    out = tree.nodes.new("ShaderNodeOutputMaterial")
+    out.location = (900, 0)
+    prev = tree.nodes.new("ShaderNodeGroup")
+    prev.node_tree = lighting.ensure_preview_group()
+    prev.location = (500, 0)
+    prev.name = "ME Game Preview"
+    tree.links.new(prev.outputs["Shader"], out.inputs["Surface"])
+    prev.inputs["Gloss Scale"].default_value = consts["gloss_scale"]
+    prev.inputs["Highlight Scale"].default_value = consts["spec_scale"]
+    prev.inputs["Glow Scale"].default_value = consts["emissive_scale"]
+    prev.inputs["Reflection Strength"].default_value = consts["cube_intensity"]
+    prev.inputs["Scatter"].default_value = tuple(consts["scatter"]) + (1.0,)
+    mat["me_tk_plan"] = json.dumps(plan)
+    mat["me_tk_game"] = game
+
+    paint = [t for t in plan["textures"] if t["groups"] and not t["shared"]] if plan.get("paintable") else []
+    if not paint:
+        # Not paintable (eyes, lashes, visors) or nothing editable: show the game's colour texture.
+        for t in plan["textures"]:
+            if any(g["role"] in ("diffuse", "diffuse(ambient)") for g in t["groups"]):
+                img = imaging.load(Path(export_dir) / t["file"])
+                n = tree.nodes.new("ShaderNodeTexImage")
+                n.image = img
+                n.location = (100, 0)
+                tree.links.new(n.outputs["Color"], prev.inputs["Colour"])
+                break
+        return plan
+
+    # Ucupaint stack
+    bpy.context.view_layer.objects.active = obj
+    obj.active_material_index = list(obj.data.materials).index(mat)
+    gt = Root.create_new_group_tree(mat, f"ME {safe(mat.name)[-40:]}")
+    yp = gt.yp
+    groups = [g for t in paint for g in t["groups"]]
+    if any(g["kind"] == "NORMAL" for g in groups):
+        # Ucupaint pairs a normal channel with a height channel; painted height folds into the normal output
+        h = channel_common.create_new_yp_channel(gt, "Height", "VALUE", non_color=True, special_type="HEIGHT")
+        channel_common.set_default_height_channel_prop(h)
+    for g in groups:
+        kind = {"RGB": "RGB", "VALUE": "VALUE", "NORMAL": "VECTOR"}[g["kind"]]
+        colour = g["kind"] == "RGB" and g["role"] in ("diffuse", "diffuse(ambient)", "diffuse-gray(tinted)")
+        channel_common.create_new_yp_channel(gt, g["channel"], kind, non_color=not colour,
+                                             special_type="NORMAL" if g["kind"] == "NORMAL" else "NONE")
+    node = tree.nodes.new("ShaderNodeGroup")
+    node.node_tree = gt
+    node.location = (100, 0)
+    node.name = "ME Paint"
+    tree.nodes.active = node
+    input_outputs.check_all_channel_ios(yp, yp_node=node)
+    yp.use_linear_blending = True
+
+    originals = {}
+    for t in paint:
+        originals.update(prepare_originals(export_dir, work_dir, t, game))
+
+    # Layers: folder "Originals" with one layer per channel (normal: forms + detail)
+    normal_layers = []
+    yp.halt_update = True
+    folder = layer_common.add_new_layer(gt, "Originals", "GROUP", -1, "MIX", "MIX", "BUMP_MAP", "UV")
+    for ci, ch in enumerate(yp.channels):
+        o = originals.get(ch.name)
+        if not o:
+            continue
+        if "forms" in o:
+            for label, img, nblend in (("Original Normal · Forms", o["forms"], "MIX"),
+                                        ("Original Normal · Detail", o["detail"], "OVERLAY")):
+                layer_common.add_new_layer(gt, label, "IMAGE", ci, "MIX", nblend, "NORMAL_MAP", "UV",
+                                           image=img, use_designated_idx=True, designated_parent_idx=0,
+                                           designated_index=len(yp.layers))
+                normal_layers.append((label, ci, nblend))
+        else:
+            layer_common.add_new_layer(gt, f"Original · {ch.name}", "IMAGE", ci, "MIX", "MIX", "BUMP_MAP", "UV",
+                                       image=o["image"], use_designated_idx=True, designated_parent_idx=0,
+                                       designated_index=len(yp.layers))
+
+    # Starter paint layer above the originals (colour channel), like a fresh layer in Substance
+    yp.halt_update = False
+    # add_new_layer does not apply the normal settings to layers created inside a group; set them now
+    for label, ci, nblend in normal_layers:
+        lc = yp.layers[label].channels[ci]   # look up by name: layer handles go stale as the list grows
+        lc.normal_map_type = "NORMAL_MAP"
+        lc.normal_blend_type = nblend
+    input_outputs.check_all_channel_ios(yp, yp_node=node)
+    reconnect_yp_nodes(gt)
+    rearrange_yp_nodes(gt)
+
+    # Wire paint channels into the preview
+    linked = set()
+    for g in groups:
+        sock = node.outputs.get(g["channel"])
+        if sock is None:
+            continue
+        if g["kind"] == "NORMAL":
+            if "Normal" not in linked:
+                tree.links.new(sock, prev.inputs["Normal"])
+                prev.inputs["Use Normal"].default_value = 1.0
+                linked.add("Normal")
+            continue
+        target = PREVIEW_INPUT.get(g["role"])
+        if target and target not in linked:
+            tree.links.new(sock, prev.inputs[target])
+            linked.add(target)
+    if "Highlight" not in linked:
+        prev.inputs["Highlight"].default_value = (0.15, 0.15, 0.15, 1)
+    mat["me_tk_paint_node"] = node.name
+    return plan
+
+
+# ------------------------------------------------------------------ whole character
+def build_character(context, game, package, export_dir, work_dir):
+    scene = context.scene
+    lighting.ensure_rig(scene)
+    lighting.ensure_preview_group()
+    data = json.loads((Path(export_dir) / "materials.json").read_text())
+    slots_by_name = {}
+    for m in data["meshes"]:
+        for s in m["slots"]:
+            if s.get("gltfName"):
+                slots_by_name[s["gltfName"]] = s
+    objs = import_glb(export_dir, Path(package).stem)
+    done = set()
+    report = []
+    for ob in objs:
+        if ob.type != "MESH":
+            continue
+        for mat in ob.data.materials:
+            if not mat or mat.name in done:
+                continue
+            base = re.sub(r"\.\d{3}$", "", mat.name)
+            slot = slots_by_name.get(base)
+            if not slot:
+                continue
+            plan = build_material(ob, mat, slot, game, export_dir, work_dir, scene)
+            done.add(mat.name)
+            report.append((mat.name, plan))
+    scene["me_tk_game"] = game
+    scene["me_tk_package"] = data.get("package") or package   # package the textures are exported from
+    scene["me_tk_export_dir"] = str(export_dir)
+    scene["me_tk_work_dir"] = str(work_dir)
+    return report

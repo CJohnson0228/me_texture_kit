@@ -1,0 +1,14 @@
+schema_version = "1.0.0"
+
+id = "me_texture_kit"
+version = "0.1.0"
+name = "ME Texture Kit"
+tagline = "Texture Mass Effect LE characters with Ucupaint, game lighting and export to mods"
+maintainer = "linux_mele_mod_manager"
+type = "add-on"
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+category = "Material"
+
+[permissions]
+files = "Reads Mass Effect LE game files through the mod manager helper, writes textures and projects"
