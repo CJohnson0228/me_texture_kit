@@ -6,7 +6,7 @@ from pathlib import Path
 import bpy
 import numpy as np
 
-from . import imaging, layouts, lighting
+from . import imaging, layouts, lighting, shadergen
 
 
 def _ucu():
@@ -186,7 +186,7 @@ def prepare_originals(export_dir, work_dir, tex, game):
             out[g["channel"]] = {"image": src}
             continue
         if px is None:
-            px = imaging.pixels(src)
+            px = imaging.read_raw(Path(export_dir) / tex["file"])   # real alpha (load() hides it)
         stem = safe(layouts.short(tex["ifp"]))
         if g["kind"] == "VALUE":
             ci = "rgba".index(g["src"])
@@ -244,6 +244,7 @@ def build_material(obj, mat, slot, game, export_dir, work_dir, scene):
                 n.location = (100, 0)
                 tree.links.new(n.outputs["Color"], prev.inputs["Colour"])
                 break
+        _game_shader(mat, plan, slot, game, export_dir, None)
         return plan
 
     # Ucupaint stack
@@ -323,7 +324,18 @@ def build_material(obj, mat, slot, game, export_dir, work_dir, scene):
     if "Highlight" not in linked:
         prev.inputs["Highlight"].default_value = (0.15, 0.15, 0.15, 1)
     mat["me_tk_paint_node"] = node.name
+    _game_shader(mat, plan, slot, game, export_dir, node)
     return plan
+
+
+def _game_shader(mat, plan, slot, game, export_dir, paint_node):
+    """Swap the generic preview for the material's own game shader; keep the generic one if that fails."""
+    try:
+        shadergen.attach(mat, plan, slot, game, export_dir, paint_node)
+        mat["me_tk_shader_error"] = ""
+    except Exception as e:  # noqa: BLE001
+        print(f"ME Texture Kit: game shader for {mat.name} unavailable ({e}); using the generic preview")
+        mat["me_tk_shader_error"] = str(e)
 
 
 # ------------------------------------------------------------------ whole character

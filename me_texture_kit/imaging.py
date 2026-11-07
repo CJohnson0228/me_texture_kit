@@ -18,6 +18,21 @@ def load(path, colorspace="sRGB", name=None):
     return img
 
 
+def load_packed(path, colorspace="Non-Color"):
+    """Separate datablock whose Alpha output is the file's alpha (CHANNEL_PACKED), for shaders that read
+    alpha as data. The shared datablock from load() ignores alpha so paint layers stay opaque."""
+    path = str(path)
+    for img in bpy.data.images:
+        if img.get("me_tk_packed") and bpy.path.abspath(img.filepath) == path:
+            return img
+    img = bpy.data.images.load(path, check_existing=False)
+    img.name = Path(path).stem + " (alpha)"
+    img["me_tk_packed"] = True
+    img.colorspace_settings.name = colorspace
+    img.alpha_mode = "CHANNEL_PACKED"
+    return img
+
+
 def read_raw(path):
     """Stored pixel values of an image file (no colour conversion, no shared datablock)."""
     img = bpy.data.images.load(str(path), check_existing=False)
