@@ -36,6 +36,18 @@ def packs(game):
     return json.loads(p.read_text()) if p.exists() else {}
 
 
+@lru_cache(None)
+def _packs_lower(game):
+    return {k.lower(): v for k, v in packs(game).items()}
+
+
+def find_pack(game, master):
+    """Master names differ in case between packages (biog_hmm_hgr_shp_r vs BIOG_HMM_HGR_SHP_R)."""
+    if not master:
+        return None
+    return packs(game).get(master) or _packs_lower(game).get(master.lower())
+
+
 def decoded(tex):
     return bool(tex.get("srgb", True)) and (tex.get("format") or "") in SRGB_FORMATS
 
@@ -229,14 +241,25 @@ def _frame_nodes(tree, rig):
     return lane, nsign
 
 
+def _group_name(mat_name):
+    """Unique group name within Blender's 63-byte limit (truncating could make two materials share a group)."""
+    name = f"ME Shader · {mat_name}"
+    if len(name.encode()) <= 63:
+        return name
+    import hashlib
+    h = hashlib.sha1(mat_name.encode()).hexdigest()[:6]
+    tail = mat_name.encode()[-(63 - len("ME Shader · …#".encode()) - 6):].decode(errors="ignore")
+    return f"ME Shader · …{tail}#{h}"
+
+
 def generate(mat, game, slot, texture_files):
     """Build (or rebuild) the material's 'ME Shader' group. texture_files: param → (path, tex info).
     Returns (group tree, [direct inputs "<param>.<c>"]) or raises dxir.Unsupported / KeyError."""
-    pack = packs(game).get(slot.get("master") or "")
+    pack = find_pack(game, slot.get("master"))
     if not pack:
         raise KeyError(f"no compiled shader for {slot.get('master')}")
     b = dxir.Binding(pack, slot.get("scalars", {}), slot.get("vectors", {}))
-    name = f"ME Shader · {mat.name}"[:63]
+    name = _group_name(mat.name)
     ng = bpy.data.node_groups.get(name)
     if ng:
         bpy.data.node_groups.remove(ng)

@@ -25,6 +25,11 @@ def roles(game):
     return json.loads(p.read_text()) if p.exists() else {}
 
 
+@lru_cache(None)
+def _roles_lower(game):
+    return {k.lower(): v for k, v in roles(game).items()}
+
+
 COLOUR_FIRST = ("normal", "diffuse", "diffuse(ambient)", "diffuse-gray(tinted)", "spec", "gloss", "reflection",
                 "emissive", "wrap/scatter", "opacity")
 # alpha usually carries a mask; name it after the mask, not the colour it also touches
@@ -57,7 +62,7 @@ def plan_slot(game, slot):
                       "keep": "ba"  (channels copied unchanged from the original) } ],
       "params": {scalars/vectors}, "master": name }
     """
-    master_roles = roles(game).get(slot.get("master") or "", {})
+    master_roles = roles(game).get(slot.get("master") or "") or _roles_lower(game).get((slot.get("master") or "").lower(), {})
     out = {"textures": [], "master": slot.get("master"), "scalars": slot.get("scalars", {}),
            "vectors": slot.get("vectors", {})}
     out["paintable"] = not SKIP_MASTER_RE.search(slot.get("master") or "")

@@ -58,7 +58,9 @@ def import_glb(export_dir, collection_name):
 
 
 # ------------------------------------------------------------------ organisation
-PARTS = (("Outfit", None), ("Head", r"_HED_"), ("Hair", r"_HIR_"), ("Headgear", r"_HGR_"))
+PARTS = (("Outfit", None), ("Weapon", r"(^|\.)BIOG_WPN_|(^|\.)WPN_"), ("Head", r"_HED_"), ("Hair", r"_HIR_"),
+         ("Headgear", r"_HGR_"))
+HIDDEN_PARTS = ("Weapon",)     # props some packages carry (Liara's heavy weapons); parked hidden
 
 
 def part_of(mesh_ifp):
@@ -114,7 +116,9 @@ def organise(objs, data, coll):
     for ob, m in mesh_obs.items():
         by_part.setdefault(part_of(m["mesh"]), []).append((ob, m))
     unused = set()
-    for items in by_part.values():
+    for part, items in by_part.items():
+        if part in HIDDEN_PARTS:
+            continue
         ranks = {ob: _variant_rank(m["mesh"]) for ob, m in items}
         if len(set(ranks.values())) > 1:
             best = max(ranks.values())
@@ -136,6 +140,8 @@ def organise(objs, data, coll):
             c = _child_collection(coll, f"{pkg} · {part}")
             for ob in obs:
                 move(ob, c)
+            if part in HIDDEN_PARTS:
+                hidden.append(c)
     if unused:
         c = _child_collection(coll, f"{pkg} · Base outfit (unused)")
         for ob in unused:
