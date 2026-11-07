@@ -6,6 +6,7 @@ Sidebar (N) → "ME Kit" tab:
   3. Bake lighting into a Colour layer
   4. Export: game-layout TGAs + a texture-creator project for the mod manager
 """
+import json
 import traceback
 from pathlib import Path
 
@@ -147,6 +148,24 @@ class METK_OT_update(bpy.types.Operator):
             return {"CANCELLED"}
         lighting.ensure_rig(context.scene)
         build.use_game_colour_management(context.scene)
+        # refresh exports that predate the master-texture fix (re-reads the game; the paint/ folder is untouched)
+        prefs = _prefs(context)
+        exports = {}
+        for m in mats:
+            d = m.get("me_tk_export_dir") or context.scene.get("me_tk_export_dir")
+            g = m.get("me_tk_game") or context.scene.get("me_tk_game")
+            if d and g:
+                exports[d] = g
+        for d, g in exports.items():
+            try:
+                if build.export_is_stale(d, g):
+                    pkg = json.loads((Path(d) / "materials.json").read_text()).get("package")
+                    if pkg:
+                        self.report({"INFO"}, f"Re-exporting {Path(pkg).name} from the game...")
+                        helper.export_character(g, pkg, Path(d), prefs)
+            except Exception as e:  # noqa: BLE001
+                traceback.print_exc()
+                self.report({"WARNING"}, f"Could not refresh {d}: {e}")
         failed = []
         for m in mats:
             try:

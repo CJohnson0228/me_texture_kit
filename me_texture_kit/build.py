@@ -383,6 +383,21 @@ def build_character(context, game, package, export_dir, work_dir):
 
 
 # ------------------------------------------------------------------ upgrade files made by older versions
+def export_is_stale(export_dir, game):
+    """Exports made before 2026-11-07 lack the textures a master samples without a parameter
+    ("Texture(TextureIndex=N)"); the game shader then falls back to constants for them."""
+    data = json.loads((Path(export_dir) / "materials.json").read_text())
+    for m in data["meshes"]:
+        for s in m["slots"]:
+            pack = shadergen.find_pack(game, s.get("master"))
+            if not pack:
+                continue
+            want = {t for t in pack["uniforms"]["tex"].values() if t.startswith("Texture(")}
+            if want - set(s.get("textures", {})):
+                return True
+    return False
+
+
 def update_material(mat, scene):
     """Regenerate the kit's single-channel Originals (older versions extracted alpha as solid white) and
     (re)build the material's game shader. The user's own layers are not touched."""
