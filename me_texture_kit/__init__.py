@@ -133,6 +133,37 @@ def _me_materials(context, only_active=False):
     return mats
 
 
+class METK_OT_update(bpy.types.Operator):
+    """Upgrade materials imported by an older version: each material gets its own game shader and the
+    Originals masks are re-extracted. Your own layers are not changed"""
+    bl_idname = "me_tk.update_materials"
+    bl_label = "Update Materials"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        mats = [m for m in bpy.data.materials if m.get("me_tk_plan")]
+        if not mats:
+            self.report({"ERROR"}, "No ME Texture Kit materials in this file")
+            return {"CANCELLED"}
+        lighting.ensure_rig(context.scene)
+        build.use_game_colour_management(context.scene)
+        failed = []
+        for m in mats:
+            try:
+                err = build.update_material(m, context.scene)
+            except Exception as e:  # noqa: BLE001
+                traceback.print_exc()
+                err = str(e)
+            if err:
+                failed.append(m.name)
+        if failed:
+            self.report({"WARNING"}, f"Updated {len(mats) - len(failed)}/{len(mats)}; generic preview kept for: "
+                                     + ", ".join(failed)[:300])
+        else:
+            self.report({"INFO"}, f"Updated {len(mats)} materials")
+        return {"FINISHED"}
+
+
 class METK_OT_fit(bpy.types.Operator):
     """Experimental: estimate the key-light direction baked into BioWare's original colour texture"""
     bl_idname = "me_tk.fit_lighting"
@@ -258,6 +289,7 @@ class METK_PT_main(bpy.types.Panel):
         box.prop(s, "character")
         box.prop(s, "outfit")
         box.operator(METK_OT_import.bl_idname, icon="OUTLINER_OB_ARMATURE")
+        box.operator(METK_OT_update.bl_idname, icon="FILE_REFRESH")
         box.prop(s, "show_rigs", icon="ARMATURE_DATA")
 
         box = col.box()
@@ -283,7 +315,7 @@ class METK_PT_main(bpy.types.Panel):
         box.operator(METK_OT_export.bl_idname, icon="FILE_IMAGE")
 
 
-classes = (METK_Preferences, METK_Settings, METK_OT_import, METK_OT_fit, METK_OT_ab, METK_OT_bake_lighting,
+classes = (METK_Preferences, METK_Settings, METK_OT_import, METK_OT_update, METK_OT_fit, METK_OT_ab, METK_OT_bake_lighting,
            METK_OT_export, METK_PT_main)
 
 

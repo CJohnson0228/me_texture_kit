@@ -232,6 +232,8 @@ def build_material(obj, mat, slot, game, export_dir, work_dir, scene):
     prev.inputs["Scatter"].default_value = tuple(consts["scatter"]) + (1.0,)
     mat["me_tk_plan"] = json.dumps(plan)
     mat["me_tk_game"] = game
+    mat["me_tk_export_dir"] = str(export_dir)
+    mat["me_tk_work_dir"] = str(work_dir)
 
     paint = [t for t in plan["textures"] if t["groups"] and not t["shared"]] if plan.get("paintable") else []
     if not paint:
@@ -372,3 +374,30 @@ def build_character(context, game, package, export_dir, work_dir):
     scene["me_tk_export_dir"] = str(export_dir)
     scene["me_tk_work_dir"] = str(work_dir)
     return report
+
+
+# ------------------------------------------------------------------ upgrade files made by older versions
+def update_material(mat, scene):
+    """Regenerate the kit's single-channel Originals (older versions extracted alpha as solid white) and
+    (re)build the material's game shader. The user's own layers are not touched."""
+    plan = json.loads(mat["me_tk_plan"])
+    game = mat.get("me_tk_game") or scene.get("me_tk_game")
+    export_dir = Path(mat.get("me_tk_export_dir") or scene.get("me_tk_export_dir"))
+    work_dir = Path(mat.get("me_tk_work_dir") or scene.get("me_tk_work_dir"))
+    data = json.loads((export_dir / "materials.json").read_text())
+    slot = next((s for m in data["meshes"] for s in m["slots"]
+                 if s.get("gltfName") == re.sub(r"\.\d{3}$", "", mat.name)), None)
+    if slot is None:
+        raise KeyError(f"{mat.name} not in {export_dir / 'materials.json'}")
+    for t in plan["textures"]:
+        values = [g for g in t["groups"] if g["kind"] == "VALUE"]
+        if not values or t["shared"]:
+            continue
+        px = imaging.read_raw(export_dir / t["file"])
+        stem = safe(layouts.short(t["ifp"]))
+        for g in values:
+            p = work_dir / "originals" / f"{stem}_{g['src'].upper()}.png"
+            imaging.save_array(imaging.gray(px[..., "rgba".index(g["src"])]), p, p.stem)
+    node = mat.node_tree.nodes.get(mat.get("me_tk_paint_node", "ME Paint"))
+    _game_shader(mat, plan, slot, game, export_dir, node)
+    return mat.get("me_tk_shader_error", "")
