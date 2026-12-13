@@ -11,8 +11,14 @@ import traceback
 from pathlib import Path
 
 import bpy
-from bpy.props import (BoolProperty, EnumProperty, FloatProperty, FloatVectorProperty, PointerProperty,
-                       StringProperty)
+from bpy.props import (
+    BoolProperty,
+    EnumProperty,
+    FloatProperty,
+    FloatVectorProperty,
+    PointerProperty,
+    StringProperty
+)
 
 from . import bake, build, helper, lighting
 
@@ -26,11 +32,23 @@ def _prefs(context=None):
 class METK_Preferences(bpy.types.AddonPreferences):
     bl_idname = __package__
 
-    workspace: StringProperty(name="Workspace", subtype="DIR_PATH", default=str(helper.DEFAULT_WORKSPACE),
-                              description="Where exports, original splits, paint images and .blend files go")
-    game_path: StringProperty(name="Game install (optional)", subtype="DIR_PATH", default="",
-                              description="Leave empty to use the mod manager's setting")
-    helper_path: StringProperty(name="m3m-apply.exe (optional)", subtype="FILE_PATH", default="")
+    workspace: StringProperty(
+        name="Workspace",
+        subtype="DIR_PATH",
+        default=str(helper.DEFAULT_WORKSPACE),
+        description="Where exports, original splits, paint images and .blend files go"
+    )
+    game_path: StringProperty(
+        name="Game install (optional)",
+        subtype="DIR_PATH",
+        default="",
+        description="Leave empty to use the mod manager's setting"
+    )
+    helper_path: StringProperty(
+        name="m3m-apply.exe (optional)",
+        subtype="FILE_PATH",
+        default=""
+    )
 
     def draw(self, context):
         col = self.layout.column()

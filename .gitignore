@@ -1,0 +1,10 @@
+.venv/
+.idea/
+.blendcharm/
+__pycache__/
+*.blend1
+*.blend2
+
+# Disassembled game shaders: extracted from the player's own install, not
+# redistributed. Generate with related_tools/shader-survey/pack_shaders.py
+me_texture_kit/data/shaders_*.json

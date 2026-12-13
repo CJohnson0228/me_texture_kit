@@ -44,7 +44,7 @@ def helper_exe(prefs=None):
     if prefs and getattr(prefs, "helper_path", ""):
         cands.append(Path(prefs.helper_path))
     cands += [APP_DIR / "m3m-apply.exe",
-              Path("/mnt/projects/CPP_Projects/linux_mele_mod_manager/helper/m3m-apply/publish/m3m-apply.exe")]
+              Path("/mnt/projects/MELE_Linux/mod_manager/helper/m3m-apply/publish/m3m-apply.exe")]
     for c in cands:
         if c.exists():
             return c
